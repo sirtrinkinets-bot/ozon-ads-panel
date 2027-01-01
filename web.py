@@ -164,7 +164,8 @@ def jumps(c):
     for r in c.execute('SELECT id,day,spend FROM camp_day WHERE day<=?', (end,)): g[r['id']][r['day']] = r['spend']
     ti = {r['id']: r for r in c.execute('SELECT * FROM camp')}
     wb = get(c, 'market') == 'wb'; what = 'ставка' if wb else 'бюджет'; same = 'ставку не меняли' if wb else 'бюджет не меняли'
-    bud = {(r['camp'], r['ts'][:10]): r for r in c.execute(f"SELECT * FROM log WHERE kind IN ({"'bid','bidr'" if wb else "'budget','daily'"}) ORDER BY ts")}
+    log_kinds = "'bid','bidr'" if wb else "'budget','daily'"
+    bud = {(r['camp'], r['ts'][:10]): r for r in c.execute(f"SELECT * FROM log WHERE kind IN ({log_kinds}) ORDER BY ts")}
     start = (get(c, 'start') or '9') if wb else '2026-12-25'      # с этого дня бюджеты проверяем каждые 30 минут, раньше можем только предполагать
     rb = lambda v: f'{round(float(v)):,} ₽'.replace(',', ' '); out = []
     for k, m in g.items():
