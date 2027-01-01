@@ -53,6 +53,7 @@ def period(c, p):
 
 def analysis(c):
     """Запас и решения. Всегда по 7 полным дням: за один день заказов слишком мало."""
+    rules = rule_settings(c)
     wb = get(c, 'market') == 'wb'; td = now().date(); a, b = (td - timedelta(days=7)).isoformat(), (td - timedelta(days=1)).isoformat()
     sold = dict(c.execute('SELECT sku,sum(qty) FROM orders WHERE day BETWEEN ? AND ? GROUP BY sku', (a, b)).fetchall())
     prod = {r['sku']: dict(r) for r in c.execute('SELECT * FROM products')}
@@ -87,15 +88,16 @@ def analysis(c):
         # на WB в карточке бывают размеры, которых не было в продаже: их закончившимися не считаем
         out = [size(x['offer']) for x in ss if x['stock'] == 0 and (not wb or x['sku'] in sold or x['sku'] in ripe)]; wk = info['weekly'] if info else 0
         # на «Максимум кликов» ставку назначает Ozon, у продавца в руках только бюджет
-        less, more = (('Уменьшить недельный бюджет', 'Прибавлять к недельному бюджету по 15–20%') if auto else ('Понизить ставку', 'Поднимать ставку по 15–20%'))
+        step = rules['boost_step_pct']
+        less, more = (('Уменьшить недельный бюджет', f'Прибавлять к недельному бюджету на {step}%') if auto else ('Понизить ставку', f'Поднимать ставку на {step}%'))
         now_ = f' Сейчас бюджет {rb(wk)} в неделю.' if auto and wk else ''
         if not run: dec, why = 'Выключена', 'Кампания сейчас не работает. Цифры за прошлые 7 дней.'
         elif not r['s']: dec, why = 'Без расхода', 'Кампания включена, но в статистике рекламы расхода за 7 дней нет.' + (' Списания за заказ смотрите в строке «За заказ» вверху экрана.' if pay(k) == 'CPO' else '')
         elif pay(k) == 'CPM' and not wb: dec, why = 'Держать', 'Баннер платит за показы и работает на узнаваемость. По ДРР его с кампаниями за клик не сравниваем.'
-        elif ss and (q == 0 or (days is not None and days < 7)): dec, why = 'Ждать товар', f'Товара осталось на {days or 0} дн. при текущих продажах. Сначала поставка, потом реклама.'
-        elif drr is None or drr > 2.5 * avg: dec, why = ('Остановить', 'Товар есть, а отдачи почти нет' + ('.' if drr is None else f': ДРР с отменами {pc(drr)} при среднем {pc(avg)}.')) if r['s'] >= 1500 else ('Держать', 'Потрачено слишком мало, чтобы делать вывод.')
-        elif drr > 1.4 * avg: dec, why = 'Срезать', f'ДРР с отменами {pc(drr)}, среднее {pc(avg)}. {less}.{now_}'
-        elif drr < .75 * avg and days and days >= 20: dec, why = 'Усилить', f'ДРР с отменами {pc(drr)}, среднее {pc(avg)}, запаса на {days} дн. {more}.{now_}'
+        elif ss and (q == 0 or (days is not None and days < rules['wait_stock_days'])): dec, why = 'Ждать товар', f'Товара осталось на {days or 0} дн. при текущих продажах. Сначала поставка, потом реклама.'
+        elif drr is None or drr > rules['stop_mult'] * avg: dec, why = ('Остановить', 'Товар есть, а отдачи почти нет' + ('.' if drr is None else f': ДРР с отменами {pc(drr)} при среднем {pc(avg)}.')) if r['s'] >= rules['stop_spend_min'] else ('Держать', 'Потрачено слишком мало, чтобы делать вывод.')
+        elif drr > rules['cut_mult'] * avg: dec, why = 'Срезать', f'ДРР с отменами {pc(drr)}, среднее {pc(avg)}. {less}.{now_}'
+        elif drr < rules['boost_mult'] * avg and days and days >= rules['boost_stock_days']: dec, why = 'Усилить', f'ДРР с отменами {pc(drr)}, среднее {pc(avg)}, запаса на {days} дн. {more}.{now_}'
         else: dec, why = 'Держать', f'ДРР с отменами {pc(drr)}, среднее {pc(avg)}. Менять нечего.'
         if out and run: why += ' Закончились размеры: ' + ', '.join(sorted(out)) + '.'
         camps.append({'id': k, 'name': r['t'].replace('_', ' ').strip(), 'pay': pay(k), 'strat': info['strat'] if info else '', 'place': info['place'] if info else '', 'weekly': wk,
@@ -113,6 +115,39 @@ def analysis(c):
         elif r['out']: al.append((r['name'], 'Закончились размеры: ' + ', '.join(r['out']), 'Отгрузить'))
     stop = [x for x in ad if x[2] == 'Остановить']
     return {'rows': rows, 'camps': camps, 'alerts': (al[:1] + stop[:2] + al[1:])[:5], 'adAlerts': ad[:5], 'lost': 1 - shop, 'shares': shares}
+
+RULE_DEFAULTS = {'stop_mult': 2.5, 'stop_spend_min': 1500, 'cut_mult': 1.4, 'boost_mult': .75,
+                 'boost_stock_days': 20, 'wait_stock_days': 7, 'boost_step_pct': 20}
+RULE_BOUNDS = {'stop_mult': (1, 10), 'stop_spend_min': (0, 10000000), 'cut_mult': (1, 10),
+               'boost_mult': (0, 1), 'boost_stock_days': (0, 365), 'wait_stock_days': (0, 365),
+               'boost_step_pct': (1, 100)}
+
+def rule_settings(c):
+    result = {}
+    for key, default in RULE_DEFAULTS.items():
+        try: value = float(get(c, 'rule:' + key, default))
+        except (TypeError, ValueError): value = default
+        lo, hi = RULE_BOUNDS[key]
+        result[key] = max(lo, min(hi, value))
+        if key in ('stop_spend_min', 'boost_stock_days', 'wait_stock_days', 'boost_step_pct'):
+            result[key] = int(result[key])
+    return result
+
+def save_rule_settings(c, form):
+    values = {}
+    for key, (lo, hi) in RULE_BOUNDS.items():
+        raw = form.get(key, '')
+        try: value = float(raw)
+        except (TypeError, ValueError): raise ValueError('Некорректное значение: ' + key)
+        if not lo <= value <= hi: raise ValueError('Значение вне допустимого диапазона: ' + key)
+        if key in ('stop_spend_min', 'boost_stock_days', 'wait_stock_days', 'boost_step_pct') and not value.is_integer():
+            raise ValueError('Нужно целое число: ' + key)
+        values[key] = int(value) if value.is_integer() else value
+    if values['stop_mult'] <= values['cut_mult']:
+        raise ValueError('Порог остановки должен быть выше порога снижения')
+    for key, value in values.items(): put(c, 'rule:' + key, value)
+    c.commit()
+    return values
 
 def split(c, p, shares):
     """Расход по типам оплаты и продажи рекламы за вычетом обычных отмен."""
@@ -254,7 +289,7 @@ class H(BaseHTTPRequestHandler):
             if p not in ('t', '7', '14', '28'): return self.js({'error': 'period'}, 400)
             m = {r['k']: r['v'] for r in c.execute("SELECT * FROM meta WHERE k LIKE 'ok:%' OR k LIKE 'err:%' OR k LIKE 'req:%' OR k='filled'")}
             an = analysis(c); sh = an.pop('shares')
-            return self.js({**period(c, p), **an, 'split': split(c, p, sh), 'log': journal(c), 'jumps': jumps(c), 'meta': m})
+            return self.js({**period(c, p), **an, 'rules': rule_settings(c), 'split': split(c, p, sh), 'log': journal(c), 'jumps': jumps(c), 'meta': m})
         if u.path == '/api/camp':
             p = q.get('p', '7')
             if p not in ('t', '7', '14', '28'): return self.js({'error': 'period'}, 400)
@@ -278,6 +313,10 @@ class H(BaseHTTPRequestHandler):
             s = secrets.token_bytes(16); c.execute('INSERT OR REPLACE INTO users VALUES(?,?,?)', (login, s, kdf(pw, s))); c.execute("DELETE FROM meta WHERE k='setup'")
             return enter(login)
         if not self.user(c) or self.headers.get('X-Panel') != '1': return self.js({'error': 'auth'}, 401)
+        if u.path == '/api/rules':
+            if q.get('m') == 'wb': c.close(); c = db.connect(db.WB)
+            try: return self.js({'rules': save_rule_settings(c, f)})
+            except ValueError as e: return self.js({'error': str(e)}, 400)
         if u.path == '/api/logout': c.execute('DELETE FROM sessions WHERE h=?', (self.sid(),)); c.commit(); return self.js({'ok': 1})
         if u.path == '/api/refresh':
             if q.get('m') == 'wb': c.close(); c = db.connect(db.WB)

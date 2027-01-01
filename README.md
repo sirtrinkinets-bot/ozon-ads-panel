@@ -25,6 +25,12 @@ For remote setup behind HTTPS, set PANEL_BASE_URL to the public HTTPS origin bef
 
 Configure `ozon-keys.env.example` and, if needed, `wb-keys.env.example` as private environment files before starting collectors. The Linux `install.sh` script installs systemd services and requires root access; review it before use. It defaults to `/root/panel-src`, or accepts another source directory through `PANEL_SRC_DIR`.
 
+## Recommendation settings
+
+Open **Advertising → Recommendation settings** to adjust the thresholds used for campaign hints. Settings are stored in the selected marketplace database, so Ozon and Wildberries can use different values. The initial defaults are 2.5× average DRR and RUB 1,500 spend before a stop hint, 1.4× for a reduce hint, 0.75× plus 20 days of stock for an increase hint, 7 days of stock before suggesting waiting, and a 20% suggested increase step.
+
+These are configurable heuristics, not universal business rules or financial advice. Review them against your margins, seasonality, inventory, and goals. The dashboard only displays suggestions; it does not change bids or budgets.
+
 ## Tests
 
 Tests use temporary SQLite databases and do not call marketplace APIs:
@@ -37,7 +43,7 @@ py -3 -m unittest discover -s tests -v
 
 The dashboard listens on `127.0.0.1` by default. Put it behind a properly configured HTTPS reverse proxy for remote access. The setup link is a bearer credential; share it only with the intended administrator. Collectors can use live credentials, so run them only after reviewing the requested API permissions and data handling.
 
-This is an experimental snapshot with limited tests. It needs broader API fixtures, operational documentation, and owner review of marketplace-specific formulas and rules before public release. A clean test run does not prove correct behavior against live APIs.
+This is an experimental snapshot with limited tests. It needs broader API fixtures and operational documentation. A clean test run does not prove correct behavior against live APIs.
 
 ## License
 

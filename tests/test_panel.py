@@ -30,6 +30,24 @@ class PanelDatabaseTests(unittest.TestCase):
         self.assertEqual(db.get(conn, "missing", "fallback"), "fallback")
         conn.close()
 
+    def test_recommendation_rules_defaults_save_and_bounds(self):
+        conn = db.init(str(self.path))
+        self.assertEqual(web.rule_settings(conn), web.RULE_DEFAULTS)
+        values = {key: str(value) for key, value in web.RULE_DEFAULTS.items()}
+        values.update(stop_mult="3", cut_mult="1.6", boost_step_pct="12")
+        saved = web.save_rule_settings(conn, values)
+        self.assertEqual(saved["stop_mult"], 3)
+        self.assertEqual(saved["cut_mult"], 1.6)
+        self.assertEqual(saved["boost_step_pct"], 12)
+        self.assertEqual(web.rule_settings(conn), saved)
+        values["stop_mult"] = "1"
+        with self.assertRaises(ValueError):
+            web.save_rule_settings(conn, values)
+        values["stop_mult"] = "11"
+        with self.assertRaises(ValueError):
+            web.save_rule_settings(conn, values)
+        conn.close()
+
     def test_setup_link_stores_only_digest_and_is_one_time(self):
         link = admin.create_setup_link("https://dashboard.example", path=str(self.path))
         conn = db.connect(str(self.path))
